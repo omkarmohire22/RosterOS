@@ -477,10 +477,24 @@ function IssuesPanel({
 }) {
   const [sev, setSev] = useState<"ALL" | "ERROR" | "WARNING">("ALL");
   const [bpFilter, setBpFilter] = useState("");
+  const [explained, setExplained] = useState<Record<number, string>>({});
+  const [explaining, setExplaining] = useState<number | null>(null);
   const empMap = new Map((overview?.employees ?? []).map((e) => [e.id, e.name]));
   const filtered = issues.filter(
     (i) => (sev === "ALL" || i.severity === sev) && (!bpFilter || String(i.brandProcessId) === bpFilter),
   );
+
+  const explain = async (i: Issue, k: number) => {
+    setExplaining(k);
+    const r = await fetch("/api/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ issue: i }),
+    }).then((x) => x.json());
+    setExplained((prev) => ({ ...prev, [k]: r.explanation }));
+    setExplaining(null);
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -505,8 +519,20 @@ function IssuesPanel({
               <span className="font-mono text-[10px] bg-neutral-100 px-1.5 py-0.5 rounded">{i.type}</span>
               {i.date && <b className="text-xs">{i.date}</b>}
               {i.employeeId && <span className="text-xs text-neutral-500">{empMap.get(i.employeeId)}</span>}
+              <button
+                onClick={() => explain(i, k)}
+                disabled={explaining === k}
+                className="ml-auto text-xs text-blue-600 hover:underline disabled:opacity-50"
+              >
+                {explaining === k ? "explaining…" : explained[k] ? "re-explain (AI)" : "explain (AI)"}
+              </button>
             </div>
             <div className="mt-1">{i.message}</div>
+            {explained[k] && (
+              <div className="mt-2 border-l-2 border-blue-300 pl-2 text-xs text-neutral-600 bg-blue-50/50 rounded p-2">
+                {explained[k]}
+              </div>
+            )}
             {i.suggestedFixes.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {i.suggestedFixes.map((f, j) => (

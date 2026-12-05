@@ -10,6 +10,7 @@ export { buildAvailability, buildIndexes } from "./availability";
 export { generateRoster } from "./generator";
 export { validateRoster, fmtBP } from "./validator";
 export { rankBackups, backupFixes } from "./suggestions";
+export { computeCoverage } from "./coverage";
 
 /** Full pipeline: generate the month, then validate it independently. */
 export function runEngine(input: EngineInput): GenerationResult {

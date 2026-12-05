@@ -107,7 +107,7 @@ describe("generator + validator integration", () => {
     const emp = input.employees[0];
     input.leaves.push({ employeeId: emp.id, date: "2026-12-10", type: "PLANNED", status: "APPROVED" });
     // hand-built entries: employee "working" on their leave day
-    const entries = dec.map((d) => ({
+    const entries: import("./types").RosterEntryDraft[] = dec.map((d) => ({
       employeeId: emp.id,
       date: d,
       status: d === "2026-12-10" ? "WORKING" : "WEEKLY_OFF",

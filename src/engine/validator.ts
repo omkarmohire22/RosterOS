@@ -220,14 +220,16 @@ export function validateRoster(
   const coverageOf = (bpId: number, date: string): number => {
     const bp = bpMap.get(bpId);
     if (!bp) return 0;
+    const isBlocked = (id: number) => avail.leaveAt.has(`${id}|${date}`);
     const assigned = idx.employeesByBP.get(bpId) ?? [];
     const coverers = new Set<number>();
     for (const id of assigned) {
       const e = entryMap.get(key(id, date));
-      if (e && (e.status === "WORKING" || e.status === "COVERING")) coverers.add(id);
+      if (e && (e.status === "WORKING" || e.status === "COVERING") && !isBlocked(id)) coverers.add(id);
     }
     for (const e of entries) {
       if (e.date !== date || e.status !== "COVERING" || e.coveringBrandProcessId === null) continue;
+      if (isBlocked(e.employeeId)) continue;
       const coveredBP = bpMap.get(e.coveringBrandProcessId);
       if (coveredBP && coveredBP.brandId === bp.brandId) coverers.add(e.employeeId);
     }

@@ -1,0 +1,124 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Pod {
+  id             Int       @id @default(autoincrement())
+  name           String    @unique
+  leadEmployeeId Int?    @unique
+  lead           Employee? @relation("PodLead", fields: [leadEmployeeId], references: [id])
+  employees      Employee[] @relation("PodMembership")
+}
+
+model Employee {
+  id              Int         @id @default(autoincrement())
+  name            String
+  email           String?     @unique
+  podId           Int
+  role            String      @default("Executive")
+  isFloat         Boolean     @default(false) // float/backup resource for the pod
+  preferredOffDay Int? // 0=Mon .. 6=Sun
+  isActive        Boolean     @default(true)
+  pod             Pod         @relation("PodMembership", fields: [podId], references: [id])
+  leadsPod        Pod?        @relation("PodLead")
+  assignments     Assignment[]
+  leaves          Leave[]
+  rosterEntries   RosterEntry[]
+}
+
+model Brand {
+  id             Int            @id @default(autoincrement())
+  name           String         @unique
+  brandProcesses BrandProcess[]
+}
+
+model Process {
+  id             Int            @id @default(autoincrement())
+  name           String         @unique
+  brandProcesses BrandProcess[]
+}
+
+model BrandProcess {
+  id                 Int    @id @default(autoincrement())
+  brandId            Int
+  processId          Int
+  // ALWAYS_365 | DAILY_EXCEPT_HOLIDAYS | NO_SUNDAY | MON_TO_FRI
+  calendarType       String @default("DAILY_EXCEPT_HOLIDAYS")
+  minStaffDefault    Int    @default(1)
+  // JSON map like { "SUNDAY": 2 } — overrides minStaffDefault on those weekdays
+  minStaffOverrides  String @default("{}")
+  brand              Brand  @relation(fields: [brandId], references: [id])
+  process            Process @relation(fields: [processId], references: [id])
+  assignments        Assignment[]
+  primaryEntries     RosterEntry[] @relation("PrimaryWork")
+  coveringEntries    RosterEntry[] @relation("Covering")
+
+  @@unique([brandId, processId])
+}
+
+model Assignment {
+  employeeId     Int
+  brandProcessId Int
+  isPrimary      Boolean      @default(true)
+  employee       Employee     @relation(fields: [employeeId], references: [id])
+  brandProcess   BrandProcess @relation(fields: [brandProcessId], references: [id])
+
+  @@id([employeeId, brandProcessId])
+}
+
+model Holiday {
+  id   Int    @id @default(autoincrement())
+  date String // "YYYY-MM-DD"
+  name String
+
+  @@unique([date])
+}
+
+model Leave {
+  id         Int    @id @default(autoincrement())
+  employeeId Int
+  date       String // "YYYY-MM-DD"
+  type       String @default("PLANNED") // PLANNED | COMP_OFF | SICK
+  status     String @default("APPROVED") // APPROVED | PENDING
+  reason     String?
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, date])
+}
+
+model Roster {
+  id        Int           @id @default(autoincrement())
+  month     String // "2025-12"
+  status    String        @default("DRAFT") // DRAFT | PUBLISHED
+  version   Int           @default(1)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  entries   RosterEntry[]
+
+  @@unique([month, version])
+}
+
+model RosterEntry {
+  id                     Int            @id @default(autoincrement())
+  rosterId               Int
+  employeeId             Int
+  date                   String // "YYYY-MM-DD"
+  status                 String // WORKING | WEEKLY_OFF | LEAVE | HOLIDAY | COMP_OFF | COVERING
+  // primary brand-process worked that day (null on off/leave days)
+  brandProcessId         Int?
+  // when covering: which brand-process is being covered
+  coveringBrandProcessId Int?
+  note                   String?
+  roster                 Roster          @relation(fields: [rosterId], references: [id])
+  employee               Employee        @relation(fields: [employeeId], references: [id])
+  brandProcess           BrandProcess?   @relation("PrimaryWork", fields: [brandProcessId], references: [id])
+  coveringBrandProcess   BrandProcess?   @relation("Covering", fields: [coveringBrandProcessId], references: [id])
+
+  @@unique([rosterId, employeeId, date])
+  @@index([rosterId, date])
+}

@@ -183,6 +183,105 @@ CRUD for employees, pods, brands, processes, holidays, leaves.
 
 ---
 
+## 💭 Tell Us How I Think
+
+### 1. How did you model employees, brands, processes, pods, and their relationships?
+
+I used Prisma ORM with PostgreSQL to create a relational database structure.
+
+The main entities are Employee, Brand, Process, Pod, Assignment, BrandProcess, Roster, RosterEntry, Leave, and Holiday.
+
+- **Employee:** Stores employee information and availability.
+- **Brand:** Represents the D2C brands supported by the company.
+- **Process:** Represents operational activities such as Customer Support, ACC, and NDR.
+- **Pod:** Groups employees under an operational team and its lead.
+- **Assignment:** Connects employees with the brands and processes they are responsible for.
+- **BrandProcess:** Defines which processes belong to each brand.
+- **Roster and RosterEntry:** Store monthly roster information and individual daily schedules.
+- **Leave and Holiday:** Store employee leave and public holiday information.
+
+This relational structure allows an employee to work across multiple brands or processes while supporting brands with different staffing arrangements.
+
+### 2. How does your system generate a roster and determine whether it satisfies the required constraints?
+
+I implemented a three-stage scheduling pipeline:
+
+1. **Generator:** Creates the initial monthly roster using employee assignments, availability, weekly offs, leaves, holidays, and brand-process requirements.
+2. **Validator:** Independently checks the generated roster for issues such as insufficient coverage, leave conflicts, weekly-off violations, and other scheduling constraints.
+3. **Repairer:** Attempts to resolve detected issues, including using available float employees to cover resource gaps.
+
+The system evaluates the roster against scheduling rules rather than assuming that a generated schedule is automatically valid.
+
+### 3. How did you handle the difference between single-resource brands and brands with multiple employees?
+
+The system uses employee-to-brand and employee-to-process assignments instead of assuming that every brand has the same staffing structure.
+
+For a single-resource brand, one dedicated employee can handle all the processes assigned to that brand.
+
+For brands with multiple employees, responsibilities can be distributed across different processes. The system also supports overlapping assignments where multiple employees work on the same process.
+
+This makes the scheduling logic flexible enough to handle different operational requirements.
+
+### 4. What happens when an employee manages all processes for a brand but is unavailable on a required working day?
+
+The validator identifies that the brand may have insufficient coverage because its dedicated employee is unavailable.
+
+The repairer attempts to resolve the gap by considering available float employees who can provide the required coverage.
+
+If a suitable replacement is unavailable, the system flags the issue for the operations manager rather than silently treating the roster as valid.
+
+### 5. How does your system handle conflicting requirements or insufficient staffing?
+
+I separated roster generation, validation, and repair so that scheduling decisions can be checked independently.
+
+Mandatory requirements, such as employee availability and required process coverage, take priority over preferences such as preferred weekly offs.
+
+When the system detects a conflict, it identifies the affected roster entries and attempts a repair where possible.
+
+If the requirements cannot all be satisfied, the unresolved issue is surfaced for human intervention instead of hiding the conflict.
+
+### 6. Which parts of the process did you automate, and which did you leave under human control? Why?
+
+I automated:
+
+- Initial monthly roster generation.
+- Employee availability and leave checks.
+- Process and brand coverage validation.
+- Conflict detection.
+- Attempted conflict repair using available float resources.
+- Roster issue explanations.
+
+I kept important operational decisions under human control, including reviewing unresolved conflicts, deciding exceptional resource allocations, and approving roster changes.
+
+I chose this approach because scheduling can be automated, but operational managers should retain control over decisions that affect employees and client commitments.
+
+### 7. If the company doubled its team and brand count, what would you change about your solution?
+
+The current system uses a relational database and separates scheduling logic into independent modules.
+
+For a larger operation, I would:
+
+- Add database indexes and optimize frequently used queries.
+- Move large roster-generation tasks to background workers.
+- Improve the scheduling algorithm to handle larger datasets efficiently.
+- Introduce role-based access for operations managers and pod leads.
+- Add scheduling history and audit logs.
+- Improve monitoring and performance testing.
+
+I would preserve the modular architecture so that new scheduling rules can be added without rewriting the entire application.
+
+### 8. If you had one additional week to work on this, what would you improve first?
+
+I would first improve the scheduling engine's handling of complex conflicts and insufficient staffing.
+
+I would add more automated test scenarios for overlapping assignments, employee unavailability, multiple-process brands, and insufficient float resources.
+
+I would also improve conflict explanations so that an operations manager can understand why a particular schedule failed and what possible actions could resolve it.
+
+My priority would be to improve scheduling reliability and make the system's decisions easier to understand rather than adding unnecessary interface features.
+
+---
+
 ## Testing & Verification
 
 ### 23 Unit Tests

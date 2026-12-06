@@ -1,6 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Navbar } from "@/components/Navbar";
+import { Sidebar } from "@/components/Sidebar";
+import { Stat } from "@/components/Stat";
+import {
+  TrendingUp,
+  AlertCircle,
+  AlertTriangle,
+  Users,
+  CheckCircle2,
+  Zap,
+} from "lucide-react";
 import Link from "next/link";
 
 type Overview = {
@@ -22,10 +34,12 @@ type RosterView = {
 };
 
 export default function Dashboard() {
+  const router = useRouter();
   const [month, setMonth] = useState("2026-12");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [roster, setRoster] = useState<RosterView | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState({ generate: false, publish: false, reset: false });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const load = async (m = month) => {
     const [o, r] = await Promise.all([
@@ -41,26 +55,49 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleMonthChange = (m: string) => {
+    setMonth(m);
+    load(m);
+  };
+
   const generate = async () => {
-    setBusy(true);
+    setBusy({ ...busy, generate: true });
     const r = await fetch("/api/roster", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ month }),
     }).then((x) => x.json());
     setRoster(r);
-    setBusy(false);
+    setBusy({ ...busy, generate: false });
   };
 
   const publish = async () => {
-    setBusy(true);
+    setBusy({ ...busy, publish: true });
     await fetch("/api/roster", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ month, status: "PUBLISHED" }),
     });
     await load();
-    setBusy(false);
+    setBusy({ ...busy, publish: false });
+  };
+
+  const resetDemo = async () => {
+    if (!confirm("Reset demo data to initial sample state? This will clear all changes.")) return;
+    setBusy({ ...busy, reset: true });
+    try {
+      const res = await fetch("/api/reset-demo", { method: "POST" }).then((x) => x.json());
+      if (res.success) {
+        alert("✅ Demo data reloaded successfully!");
+        await load();
+      } else {
+        alert(`Error: ${res.error}`);
+      }
+    } catch (error) {
+      alert(`Error: ${error}`);
+    } finally {
+      setBusy({ ...busy, reset: false });
+    }
   };
 
   const errors = roster?.issues.filter((i) => i.severity === "ERROR") ?? [];
@@ -69,140 +106,212 @@ export default function Dashboard() {
   const met = demanded.filter((c) => c.covered >= c.required);
   const coveragePct = demanded.length ? Math.round((met.length / demanded.length) * 100) : 0;
 
-  // Sunday-off fairness: spread of weekly offs that fall on Sundays
+  // Sunday-off fairness
   const sundayOffs = roster?.entries.filter((e) => e.status === "WEEKLY_OFF" && new Date(e.date + "T00:00Z").getUTCDay() === 0) ?? [];
   const workingEmployees = new Set(roster?.entries.map((e) => e.employeeId)).size || 1;
+  const sundayFairness = workingEmployees > 0 ? (sundayOffs.length / workingEmployees).toFixed(1) : "0";
+  const maxSundayOffs = Math.max(...Array.from(new Set(roster?.entries.map((e) => e.employeeId))).map((empId) => {
+    return sundayOffs.filter((o) => o.employeeId === empId).length;
+  }), 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Dashboard</h1>
-          <p className="text-sm text-neutral-500">
-            {overview
-              ? `${overview.employees.length} employees · ${overview.brands.length} brands · ${overview.brandProcesses.length} brand-processes · ${overview.holidays.length} holidays`
-              : "Loading…"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 ml-auto">
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="border rounded-md px-3 py-2 text-sm"
-          />
-          <button
-            onClick={generate}
-            disabled={busy}
-            className="bg-blue-600 text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-          >
-            {busy ? "Generating…" : roster?.roster ? "Regenerate" : "Generate Roster"}
-          </button>
-          {roster?.roster && (
-            <button
-              onClick={publish}
-              disabled={busy || roster.roster.status === "PUBLISHED"}
-              className="bg-emerald-600 text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {roster.roster.status === "PUBLISHED" ? "Published" : "Publish"}
-            </button>
-          )}
-          {roster?.roster && (
-            <a
-              href={`/api/roster/export?month=${month}`}
-              className="border px-4 py-2 rounded-md text-sm hover:bg-neutral-50"
-            >
-              CSV
-            </a>
-          )}
-        </div>
+    <div className="flex h-screen">
+      <Sidebar errorCount={errors.length} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <div className="flex-1 flex flex-col">
+        <Navbar
+          month={month}
+          onMonthChange={handleMonthChange}
+          status={roster?.roster?.status as "DRAFT" | "PUBLISHED" | null}
+          version={roster?.roster?.version}
+          errorCount={errors.length}
+          onGenerate={generate}
+          onPublish={publish}
+          onExport={() => window.location.href = `/api/roster/export?month=${month}`}
+          busyGenerate={busy.generate}
+          busyPublish={busy.publish}
+          canPublish={errors.length === 0}
+        />
+
+        <main className="flex-1 overflow-auto">
+          <div className="max-w-7xl mx-auto px-6 py-8 space-y-8">
+            {/* Status Hero */}
+            <div className="bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-200 rounded-xl p-8">
+              <h1 className="text-4xl font-bold text-slate-900 mb-2">December 2026</h1>
+              <div className="flex items-center gap-3 mb-4">
+                {errors.length === 0 ? (
+                  <span className="inline-flex items-center gap-2 text-emerald-700 font-semibold">
+                    <CheckCircle2 size={20} />
+                    Ready to publish ✓
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-2 text-red-700 font-semibold">
+                    <AlertCircle size={20} />
+                    {errors.length} errors block publishing
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-slate-600">
+                {overview
+                  ? `${overview.employees.length} employees · ${overview.brands.length} brands · ${overview.brandProcesses.length} processes · ${overview.holidays.length} holidays`
+                  : "Loading…"}
+              </p>
+            </div>
+
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <Stat
+                label="Coverage"
+                value={`${coveragePct}%`}
+                icon={<TrendingUp />}
+                sub={`${met.length}/${demanded.length} demands met`}
+                tone={coveragePct === 100 ? "good" : coveragePct >= 90 ? "ok" : "bad"}
+                href="/roster?tab=heatmap"
+              />
+              <Stat
+                label="Errors"
+                value={errors.length}
+                icon={<AlertCircle />}
+                sub="hard constraints"
+                tone={errors.length === 0 ? "good" : "bad"}
+                href={errors.length > 0 ? "/roster?tab=issues&severity=error" : undefined}
+              />
+              <Stat
+                label="Warnings"
+                value={warnings.length}
+                icon={<AlertTriangle />}
+                sub="soft constraints"
+                tone="warning"
+                href={warnings.length > 0 ? "/roster?tab=issues&severity=warning" : undefined}
+              />
+              <Stat
+                label="Sunday Fairness"
+                value={`${sundayFairness}/${maxSundayOffs}`}
+                icon={<Users />}
+                sub={`avg / max per person`}
+                tone="ok"
+              />
+            </div>
+
+            {/* Top Issues & Next Steps & Coverage */}
+            <div className="grid md:grid-cols-3 gap-6">
+              {/* Mini Coverage Heatmap */}
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+                <div className="flex items-center gap-2 mb-4">
+                  <TrendingUp size={20} className="text-blue-600" />
+                  <h2 className="text-lg font-semibold">Coverage by Day</h2>
+                </div>
+                <div className="space-y-2">
+                  {roster?.coverage?.slice(0, 5).map((c, i) => {
+                    const pct = c.required > 0 ? Math.round((c.covered / c.required) * 100) : 100;
+                    const tone = c.required === 0 ? "bg-gray-100" : pct >= 100 ? "bg-emerald-500" : pct >= 80 ? "bg-amber-500" : "bg-red-500";
+                    return (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <div className="w-14 font-mono">{c.date.slice(-2)}</div>
+                        <div className="flex-1 bg-gray-200 rounded h-2 overflow-hidden">
+                          <div
+                            className={`h-full ${tone}`}
+                            style={{ width: `${Math.min(pct, 100)}%` }}
+                          />
+                        </div>
+                        <div className="w-10 text-right">{c.covered}/{c.required}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <Link href="/roster?tab=heatmap" className="text-xs text-blue-600 hover:underline font-medium mt-4 block">
+                  View full heatmap →
+                </Link>
+              </div>
+
+              {/* Top 5 Issues */}
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+                <div className="flex items-center gap-2 mb-4">
+                  <AlertCircle size={20} className="text-red-600" />
+                  <h2 className="text-lg font-semibold">Issues Needing Attention</h2>
+                </div>
+                {errors.length > 0 ? (
+                  <div className="space-y-3">
+                    {errors.slice(0, 5).map((e, i) => (
+                      <div key={i} className="border-l-4 border-red-600 bg-red-50 p-3 rounded">
+                        <div className="text-xs font-mono text-red-700 uppercase tracking-wide">{e.type}</div>
+                        {e.date && <div className="text-sm font-medium text-slate-900 mt-1">{e.date}</div>}
+                        <div className="text-sm text-slate-700 mt-1">{e.message}</div>
+                      </div>
+                    ))}
+                    {errors.length > 5 && (
+                      <Link href="/roster?tab=issues" className="text-sm text-indigo-600 hover:underline font-medium">
+                        View all {errors.length} issues →
+                      </Link>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-center py-8">
+                    <CheckCircle2 size={48} className="mx-auto text-emerald-500 mb-2" />
+                    <p className="text-slate-600">No issues · All constraints satisfied</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Actions */}
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-3">
+                <h2 className="text-lg font-semibold mb-4">Quick Actions</h2>
+                <button
+                  onClick={() => router.push("/changes")}
+                  className="w-full px-4 py-3 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg text-indigo-700 font-medium transition-colors text-sm"
+                >
+                  🚀 Run GlowSkin Demo
+                </button>
+                <button
+                  onClick={() => router.push("/roster?tab=grid")}
+                  className="w-full px-4 py-3 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-blue-700 font-medium transition-colors text-sm"
+                >
+                  📋 View Full Roster
+                </button>
+                <button
+                  onClick={() => router.push("/data")}
+                  className="w-full px-4 py-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-medium transition-colors text-sm"
+                >
+                  ⚙️ Manage Data
+                </button>
+                <button
+                  onClick={resetDemo}
+                  disabled={busy.reset}
+                  className="w-full px-4 py-3 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg text-orange-700 font-medium transition-colors text-sm disabled:opacity-50"
+                >
+                  {busy.reset ? "🔄 Resetting..." : "🔄 Reset Demo"}
+                </button>
+              </div>
+            </div>
+
+            {/* Leaves List */}
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-semibold mb-4">Leaves This Month</h2>
+              {overview?.leaves && overview.leaves.length > 0 ? (
+                <div className="space-y-2">
+                  {overview.leaves.slice(0, 10).map((l, i) => (
+                    <div key={i} className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg text-sm">
+                      <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-xs font-bold text-indigo-700">
+                        {l.employee.name.split(" ").map((n) => n[0]).join("")}
+                      </div>
+                      <div className="flex-1">
+                        <div className="font-medium">{l.employee.name}</div>
+                        <div className="text-xs text-slate-500">{l.date}</div>
+                      </div>
+                      <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded text-xs font-semibold">
+                        {l.type}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-8 text-slate-500">
+                  No leaves scheduled for this month
+                </div>
+              )}
+            </div>
+          </div>
+        </main>
       </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Stat label="Coverage" value={`${coveragePct}%`} sub={`${met.length}/${demanded.length} demands met`} tone={coveragePct === 100 ? "good" : coveragePct >= 90 ? "ok" : "bad"} />
-        <Stat label="Errors" value={errors.length} sub="hard constraint violations" tone={errors.length === 0 ? "good" : "bad"} />
-        <Stat label="Warnings" value={warnings.length} sub="soft constraint notes" tone="ok" />
-        <Stat label="Sunday offs" value={`${sundayOffs.length}/${workingEmployees}`} sub="offs falling on Sundays this month" tone="ok" />
-      </div>
-
-      {roster?.roster ? (
-        <div className="flex items-center gap-3 text-sm">
-          <span className="px-2 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
-            {roster.roster.status} · v{roster.roster.version}
-          </span>
-          <span className="text-neutral-500">
-            {roster.entries.length} roster cells · validator re-runs on every read
-          </span>
-          <Link href="/roster" className="text-blue-600 hover:underline">
-            Open the roster grid →
-          </Link>
-        </div>
-      ) : (
-        <div className="border rounded-lg p-8 text-center text-neutral-500">
-          No roster for {month} yet. Click <b>Generate Roster</b> to run the engine.
-        </div>
-      )}
-
-      {errors.length > 0 && (
-        <div className="border border-red-200 bg-red-50 rounded-lg p-4">
-          <h2 className="font-semibold text-red-800 mb-2">Hard conflicts (must fix before publishing)</h2>
-          <ul className="text-sm space-y-1">
-            {errors.slice(0, 8).map((e, i) => (
-              <li key={i}>
-                <span className="font-mono text-xs bg-white px-1.5 py-0.5 rounded border">{e.type}</span>{" "}
-                {e.date && <b>{e.date}</b>} {e.message}
-              </li>
-            ))}
-            {errors.length > 8 && <li className="text-neutral-500">…and {errors.length - 8} more in the issues panel</li>}
-          </ul>
-        </div>
-      )}
-
-      <div className="grid md:grid-cols-3 gap-4 text-sm">
-        <Card title="Seed scenarios">
-          <ul className="space-y-1 list-disc pl-4">
-            <li><b>GlowSkin</b> — sole resource, 3 processes, 365 days</li>
-            <li><b>UrbanKicks</b> — 3 employees, one process each</li>
-            <li><b>FreshBowl</b> — shared CS, 2 staff on weekends</li>
-            <li><b>PureHome</b> — single, Mon-Sat, holidays off</li>
-            <li><b>NovaWear</b> — CS 365 + ACC Mon-Fri</li>
-          </ul>
-        </Card>
-        <Card title="Leaves this month">
-          <ul className="space-y-1">
-            {overview?.leaves.slice(0, 8).map((l, i) => (
-              <li key={i}>{l.date} · {l.employee.name} · {l.type}</li>
-            ))}
-          </ul>
-        </Card>
-        <Card title="Next steps">
-          <ul className="space-y-1 list-disc pl-4">
-            <li><Link className="text-blue-600 hover:underline" href="/data">Manage employees, brands, rules</Link></li>
-            <li><Link className="text-blue-600 hover:underline" href="/roster">Explore 5 views + heatmap</Link></li>
-            <li><Link className="text-blue-600 hover:underline" href="/changes">Run the change scenario</Link></li>
-          </ul>
-        </Card>
-      </div>
-    </div>
-  );
-}
-
-function Stat({ label, value, sub, tone }: { label: string; value: string | number; sub: string; tone: "good" | "ok" | "bad" }) {
-  const cls = tone === "good" ? "text-emerald-600" : tone === "bad" ? "text-red-600" : "text-amber-600";
-  return (
-    <div className="border rounded-lg bg-white p-4">
-      <div className="text-xs uppercase tracking-wide text-neutral-400">{label}</div>
-      <div className={`text-2xl font-bold ${cls}`}>{value}</div>
-      <div className="text-xs text-neutral-500">{sub}</div>
-    </div>
-  );
-}
-
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border rounded-lg bg-white p-4">
-      <h2 className="font-semibold mb-2">{title}</h2>
-      {children}
     </div>
   );
 }

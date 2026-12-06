@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Navbar } from "@/components/Navbar";
+import { Sidebar } from "@/components/Sidebar";
 
 type Row = Record<string, unknown>;
 type Overview = {
@@ -50,7 +52,25 @@ export default function DataPage() {
   if (!data) return <div className="text-neutral-500">Loading…</div>;
 
   return (
-    <div className="space-y-4">
+    <div className="flex h-screen">
+      <Sidebar errorCount={0} />
+      <div className="flex-1 flex flex-col">
+        <Navbar
+          month="2026-12"
+          onMonthChange={() => {}}
+          status={null}
+          version={1}
+          errorCount={0}
+          onGenerate={() => {}}
+          onPublish={() => {}}
+          onExport={() => {}}
+          busyGenerate={false}
+          busyPublish={false}
+          canPublish={true}
+        />
+        <main className="flex-1 overflow-auto">
+          <div className="max-w-7xl mx-auto px-6 py-8">
+            <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">Data Management</h1>
         <p className="text-sm text-neutral-500">
@@ -79,6 +99,10 @@ export default function DataPage() {
       {tab === "assignments" && <AssignmentsTab data={data} crud={crud} />}
       {tab === "holidays" && <HolidaysTab rows={data.holidays} crud={crud} />}
       {tab === "leaves" && <LeavesTab data={data} crud={crud} />}
+            </div>
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

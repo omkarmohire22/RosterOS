@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { Navbar } from "@/components/Navbar";
+import { Sidebar } from "@/components/Sidebar";
 
 type Entry = {
   employeeId: number;
@@ -56,23 +59,49 @@ function dayName(date: string): string {
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(date + "T00:00Z").getUTCDay()];
 }
 
-export default function RosterPage() {
+export default function RosterPageWrapper() {
+  return (
+    <Suspense fallback={<div className="flex items-center justify-center h-screen">Loading...</div>}>
+      <RosterPage />
+    </Suspense>
+  );
+}
+
+function RosterPage() {
+  const searchParams = useSearchParams();
   const [month, setMonth] = useState("2026-12");
   const [view, setView] = useState<"company" | "pod" | "brand" | "process" | "employee">("company");
   const [filterId, setFilterId] = useState<string>("");
-  const [tab, setTab] = useState<"grid" | "heatmap" | "issues">("grid");
+  const [tab, setTab] = useState<"grid" | "heatmap" | "issues">(() => {
+    const urlTab = searchParams.get("tab");
+    return (urlTab === "grid" || urlTab === "heatmap" || urlTab === "issues") ? urlTab : "grid";
+  });
   const [overview, setOverview] = useState<Overview | null>(null);
   const [roster, setRoster] = useState<RosterView | null>(null);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<{ employeeId: number; date: string } | null>(null);
+  const [cellExplanation, setCellExplanation] = useState<any>(null);
+  const [explainingCell, setExplainingCell] = useState<string | null>(null);
 
   const load = useCallback(async (m: string) => {
-    const [o, r] = await Promise.all([
-      fetch("/api/overview").then((x) => x.json()),
-      fetch(`/api/roster?month=${m}`).then((x) => x.json()),
-    ]);
-    setOverview(o);
-    setRoster(r);
+    try {
+      const [o, r] = await Promise.all([
+        fetch("/api/overview").then((x) => {
+          if (!x.ok) throw new Error(`overview fetch failed: ${x.status}`);
+          return x.json();
+        }),
+        fetch(`/api/roster?month=${m}`).then((x) => {
+          if (!x.ok) throw new Error(`roster fetch failed: ${x.status}`);
+          return x.json();
+        }),
+      ]);
+      setOverview(o);
+      setRoster(r);
+    } catch (err) {
+      console.error("Failed to load data:", err);
+      setOverview(null);
+      setRoster(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -80,49 +109,100 @@ export default function RosterPage() {
   }, [month, load]);
 
   const generate = async () => {
-    setBusy(true);
-    const r = await fetch("/api/roster", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ month }),
-    }).then((x) => x.json());
-    setRoster(r);
-    setBusy(false);
+    try {
+      setBusy(true);
+      const res = await fetch("/api/roster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month }),
+      });
+      if (!res.ok) throw new Error(`Generate failed: ${res.status}`);
+      const r = await res.json();
+      setRoster(r);
+    } catch (err) {
+      console.error("Generate error:", err);
+      alert("Failed to generate roster. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const publish = async () => {
-    setBusy(true);
-    await fetch("/api/roster", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ month, status: "PUBLISHED" }),
-    });
-    await load(month);
-    setBusy(false);
+    try {
+      setBusy(true);
+      const res = await fetch("/api/roster", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month, status: "PUBLISHED" }),
+      });
+      if (!res.ok) throw new Error(`Publish failed: ${res.status}`);
+      await load(month);
+    } catch (err) {
+      console.error("Publish error:", err);
+      alert("Failed to publish roster. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const editEntry = async (employeeId: number, date: string, patch: Partial<Entry>) => {
     if (!roster?.roster) return;
-    setBusy(true);
-    const r = await fetch("/api/roster/entry", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rosterId: roster.roster.id, employeeId, date, patch }),
-    }).then((x) => x.json());
-    setRoster(r);
-    setBusy(false);
+    try {
+      setBusy(true);
+      const res = await fetch("/api/roster/entry", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rosterId: roster.roster.id, employeeId, date, patch }),
+      });
+      if (!res.ok) throw new Error(`Edit failed: ${res.status}`);
+      const r = await res.json();
+      setRoster(r);
+    } catch (err) {
+      console.error("Edit error:", err);
+      alert("Failed to update entry. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const explainCell = async (employeeId: number, date: string) => {
+    if (!roster?.roster) return;
+    try {
+      setExplainingCell(`${employeeId}|${date}`);
+      const res = await fetch("/api/roster/explain-cell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rosterId: roster.roster.id, employeeId, date }),
+      });
+      if (!res.ok) throw new Error(`Explain failed: ${res.status}`);
+      const ex = await res.json();
+      setCellExplanation(ex);
+    } catch (err) {
+      console.error("Explain error:", err);
+      alert("Failed to explain cell. Please try again.");
+    } finally {
+      setExplainingCell(null);
+    }
   };
 
   const applyFix = async (fix: NonNullable<Issue["suggestedFixes"][number]>) => {
     if (!roster?.roster || fix.employeeId === undefined || !fix.date || fix.brandProcessId === undefined) return;
-    setBusy(true);
-    const r = await fetch("/api/roster/apply-fix", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rosterId: roster.roster.id, employeeId: fix.employeeId, date: fix.date, brandProcessId: fix.brandProcessId }),
-    }).then((x) => x.json());
-    setRoster(r);
-    setBusy(false);
+    try {
+      setBusy(true);
+      const res = await fetch("/api/roster/apply-fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rosterId: roster.roster.id, employeeId: fix.employeeId, date: fix.date, brandProcessId: fix.brandProcessId }),
+      });
+      if (!res.ok) throw new Error(`Apply fix failed: ${res.status}`);
+      const r = await res.json();
+      setRoster(r);
+    } catch (err) {
+      console.error("Apply fix error:", err);
+      alert("Failed to apply fix. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const dates = useMemo(() => daysOfMonth(month), [month]);
@@ -162,7 +242,25 @@ export default function RosterPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="flex h-screen">
+      <Sidebar errorCount={errors.length} />
+      <div className="flex-1 flex flex-col">
+        <Navbar
+          month={month}
+          onMonthChange={setMonth}
+          status={roster?.roster?.status as "DRAFT" | "PUBLISHED" | null}
+          version={roster?.roster?.version}
+          errorCount={errors.length}
+          onGenerate={generate}
+          onPublish={publish}
+          onExport={() => window.location.href = `/api/roster/export?month=${month}`}
+          busyGenerate={busy}
+          busyPublish={busy}
+          canPublish={errors.length === 0}
+        />
+        <main className="flex-1 overflow-auto">
+          <div className="max-w-7xl mx-auto px-6 py-8">
+            <div className="space-y-4">
       {/* controls */}
       <div className="flex flex-wrap items-end gap-2">
         <div>
@@ -232,7 +330,10 @@ export default function RosterPage() {
         )}
         <div className="ml-auto flex gap-1 bg-white border rounded-md p-1">
           {(["grid", "heatmap", "issues"] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)}
+            <button key={t} onClick={() => {
+              setTab(t);
+              window.history.replaceState(null, "", `?tab=${t}`);
+            }}
               className={`px-3 py-1 rounded text-sm capitalize ${tab === t ? "bg-neutral-900 text-white" : "hover:bg-neutral-100"}`}>
               {t}{t === "issues" ? ` (${roster?.issues.length ?? 0})` : ""}
             </button>
@@ -270,12 +371,17 @@ export default function RosterPage() {
                   {dates.map((d) => {
                     const e = entryMap.get(`${emp.id}|${d}`);
                     const isSel = selected?.employeeId === emp.id && selected?.date === d;
+                    const cellKey = `${emp.id}|${d}`;
                     return (
                       <td key={d} className="p-0.5">
                         <button
                           onClick={() => setSelected(isSel ? null : { employeeId: emp.id, date: d })}
-                          title={e ? `${e.status} ${e.note ?? ""} ${brandLabel(e.brandProcessId ?? e.coveringBrandProcessId)}` : "no entry"}
-                          className={`w-8 h-8 rounded text-[10px] font-medium ${e ? STATUS_STYLE[e.status] : "bg-neutral-50 text-neutral-300"} ${isSel ? "ring-2 ring-blue-500" : ""}`}
+                          onContextMenu={(ev) => {
+                            ev.preventDefault();
+                            explainCell(emp.id, d);
+                          }}
+                          title={e ? `${e.status} ${e.note ?? ""} ${brandLabel(e.brandProcessId ?? e.coveringBrandProcessId)}\n(right-click for explanation)` : "no entry\n(right-click for why)"}
+                          className={`w-8 h-8 rounded text-[10px] font-medium ${e ? STATUS_STYLE[e.status] : "bg-neutral-50 text-neutral-300"} ${isSel ? "ring-2 ring-blue-500" : ""} ${explainingCell === cellKey ? "opacity-50" : ""}`}
                         >
                           {e ? (e.status === "WORKING" ? brandLabel(e.brandProcessId).split("/")[0]?.slice(0, 2) ?? "W" : e.status === "COVERING" ? "CV" : e.status === "WEEKLY_OFF" ? "O" : e.status === "HOLIDAY" ? "H" : e.status === "COMP_OFF" ? "C" : "L") : "·"}
                         </button>
@@ -299,6 +405,13 @@ export default function RosterPage() {
               onClose={() => setSelected(null)}
             />
           )}
+
+          {cellExplanation && (
+            <CellExplanation
+              explanation={cellExplanation}
+              onClose={() => setCellExplanation(null)}
+            />
+          )}
         </div>
       )}
 
@@ -312,6 +425,10 @@ export default function RosterPage() {
           onApplyFix={applyFix}
         />
       )}
+            </div>
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
@@ -376,8 +493,8 @@ function CellEditor({
 
 function Heatmap({ roster, overview }: { roster: RosterView | null; overview: Overview | null }) {
   const [sel, setSel] = useState<{ bpId: number; date: string } | null>(null);
-  if (!roster || !overview) return <div className="text-neutral-500">No roster</div>;
-  const dates = daysOfMonth(roster.roster!.month);
+  if (!roster || !overview || !roster.roster) return <div className="text-neutral-500">No roster</div>;
+  const dates = daysOfMonth(roster.roster.month);
   const bps = overview.brandProcesses;
   const cellOf = (bpId: number, date: string) => roster.coverage.find((c) => c.brandProcessId === bpId && c.date === date);
   const selectedIssues = sel
@@ -552,6 +669,63 @@ function IssuesPanel({
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function CellExplanation({
+  explanation,
+  onClose,
+}: {
+  explanation: any;
+  onClose: () => void;
+}) {
+  if (!explanation.success) {
+    return (
+      <div className="border-t p-4 bg-red-50">
+        <div className="text-sm text-red-700">Error loading explanation: {explanation.error}</div>
+        <button onClick={onClose} className="text-xs text-neutral-500 hover:underline mt-2">
+          close
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t p-4 bg-blue-50 space-y-3">
+      <div className="font-semibold text-blue-900">
+        {explanation.employeeName} · {explanation.date} ({explanation.dayName})
+        {explanation.isFloat && <span className="text-xs ml-2 bg-blue-200 text-blue-800 px-2 py-0.5 rounded">float</span>}
+        {explanation.employeePod && <span className="text-xs ml-2 bg-neutral-200 text-neutral-800 px-2 py-0.5 rounded">{explanation.employeePod}</span>}
+      </div>
+
+      <div className="bg-white rounded-lg p-3 border border-blue-200">
+        <div className="text-sm font-medium text-neutral-900">{explanation.reason}</div>
+      </div>
+
+      {explanation.brandProcess && (
+        <div className="text-xs text-neutral-600 bg-white px-3 py-2 rounded-lg border border-neutral-200">
+          <span className="font-semibold">Brand-Process:</span> {explanation.brandProcess}
+        </div>
+      )}
+
+      <div className="text-sm text-neutral-700 bg-white px-3 py-2 rounded-lg border border-blue-200">
+        <span className="font-semibold text-blue-900">Context:</span>
+        <p className="mt-1">{explanation.context}</p>
+      </div>
+
+      {explanation.note && (
+        <div className="text-xs text-neutral-500 italic bg-neutral-50 px-3 py-2 rounded">
+          Note: {explanation.note}
+        </div>
+      )}
+
+      <button
+        onClick={onClose}
+        className="text-xs text-neutral-500 hover:underline"
+      >
+        close explanation
+      </button>
     </div>
   );
 }
